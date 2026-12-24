@@ -1,9 +1,11 @@
-FROM ros:humble
+FROM ros:jazzy-ros-base-noble
 
 LABEL maintainer="Ethan Kogan <dbzfan@uw.edu>"
 ARG DEBIAN_FRONTEND=noninteractive
 # 1 = real robot (install hardware drivers), 0 = sim
 ARG REAL
+ENV PATH="/opt/mushr-python/bin:${PATH}" \
+    PYTHONPATH="/opt/mushr-python/lib/python3.12/site-packages"
 WORKDIR /root
 
 # Initial apt deps for the install scripts themselves
@@ -18,7 +20,7 @@ RUN mkdir install_scripts
 # Cyclone DDS unicast peer config (multicast-free network discovery)
 ADD cyclone_dds.xml /root/cyclone_dds.xml
 
-# ROS 2 Humble
+# ROS 2 Jazzy
 ADD install_scripts/mushr_install_ros.bash install_scripts/mushr_install_ros.bash
 RUN chmod +x install_scripts/mushr_install_ros.bash && install_scripts/mushr_install_ros.bash
 

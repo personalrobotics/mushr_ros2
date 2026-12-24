@@ -23,6 +23,9 @@ def _node_params(sensor_config, node_name):
 
 def _launch_setup(context, *args, **kwargs):
     car_name = LaunchConfiguration("car_name").perform(context)
+    tf_prefix = LaunchConfiguration("tf_prefix").perform(context)
+    if tf_prefix and not tf_prefix.endswith("/"):
+        tf_prefix += "/"
     sensors_config = LaunchConfiguration("sensors_config").perform(context)
 
     sensor_config = _load_sensor_config(sensors_config)
@@ -56,6 +59,7 @@ def _launch_setup(context, *args, **kwargs):
                     )
                 ),
                 launch_arguments={
+                    "tf_prefix": tf_prefix,
                     "params_file": os.path.join(
                         get_package_share_directory("ydlidar"),
                         "config",

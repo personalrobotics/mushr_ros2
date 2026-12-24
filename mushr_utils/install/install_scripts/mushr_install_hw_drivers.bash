@@ -1,23 +1,14 @@
 #!/bin/bash
-# Install hardware-only drivers: librealsense, YDLidar SDK, Jetson.GPIO,
-# ros-humble-librealsense2. Only runs when REAL=1.
+# Install hardware-only drivers: RealSense, YDLidar SDK, and Jetson.GPIO.
+# Only runs when REAL=1.
 
 set -e
 
-# librealsense (Intel realsenseai apt repo)
-apt-get install -y --no-install-recommends gnupg apt-transport-https pkg-config swig
-mkdir -p /etc/apt/keyrings
-curl -sSf https://librealsense.realsenseai.com/Debian/librealsenseai.asc \
-    | gpg --dearmor > /etc/apt/keyrings/librealsenseai.gpg
-echo "deb [signed-by=/etc/apt/keyrings/librealsenseai.gpg] https://librealsense.realsenseai.com/Debian/apt-repo $(lsb_release -cs) main" \
-    > /etc/apt/sources.list.d/librealsense.list
-apt-get update
-apt-get install -y --no-install-recommends \
-    librealsense2-dev librealsense2-utils \
-    ros-humble-librealsense2
+# The Jazzy camera wrapper depends on the matching librealsense SDK.
+apt-get install -y --no-install-recommends ros-jazzy-realsense2-camera
 
 # Jetson GPIO (pip; apt package only in NVIDIA repos)
-pip install --no-cache-dir Jetson.GPIO
+/opt/mushr-python/bin/python -m pip install --no-cache-dir Jetson.GPIO
 
 # YDLidar SDK (system-wide install so find_package(ydlidar_sdk) works)
 git clone https://github.com/YDLIDAR/YDLidar-SDK.git /tmp/ydlidar-sdk
