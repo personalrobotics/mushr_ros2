@@ -1,6 +1,15 @@
 # Set up a MuSHR Jazzy car from Docker Hub
 
+To automate steps 1–3, save [setup_car.bash](setup_car.bash) on the new
+Jetson and run `bash setup_car.bash` as the car's normal user. Enter the
+Docker Hub owner and the car's assigned ROS domain. Connect the sensors
+and pair the controller, then use the command printed by the script to
+open a Jazzy shell for step 4.
+
 ## 1. Pull the image on the new Jetson
+
+Register the Jetson's SSH public key with GitHub and UW GitLab. The GitLab
+account needs access to the staff repository.
 
 Set up JetPack, Docker Engine, Compose v2, and the NVIDIA
 container runtime. Connect the Jetson to the internet over Ethernet or Wi-Fi.
@@ -22,10 +31,10 @@ into a fresh workspace. Run `vcs import` from `src` so the dependencies in
 
 ```bash
 sudo apt update
-sudo apt install -y git python3-vcstool
+sudo apt install -y git vcstool
 mkdir -p ~/colcon_ws/src
 cd ~/colcon_ws/src
-git clone --branch mushr-jazzy --single-branch https://github.com/tan7271/mushr_ros2.git mushr
+git clone --branch mushr-jazzy --single-branch git@github.com:tan7271/mushr_ros2.git mushr
 vcs import < mushr/base-repos.yaml
 ```
 
@@ -36,7 +45,7 @@ Use a GitLab account with access to the staff repository.
 
 ```bash
 git clone --branch IL-assignment --single-branch \
-  https://gitlab.cs.washington.edu/cse478/staff/mushr478-ros2-staff.git mushr478
+  git@gitlab.cs.washington.edu:cse478/staff/mushr478-ros2-staff.git mushr478
 ```
 
 ## 3. Start the container and build

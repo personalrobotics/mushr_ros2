@@ -7,9 +7,9 @@ usage() {
 Usage: ./setup_car.bash [DOCKER_HUB_OWNER] [ROS_DOMAIN_ID]
 Run as the car's normal user on a JetPack 7 Jetson with internet access.
 The script prompts for missing arguments and uses sudo for host setup.
-It pulls OWNER/mushr-jazzy:robot and clones the MuSHR and IL-assignment
-branches. The GitLab staff repository requires access. To use SSH, set
-MUSHR_STAFF_URL=git@gitlab.cs.washington.edu:cse478/staff/mushr478-ros2-staff.git
+It pulls OWNER/mushr-jazzy:robot and clones the robot and course repos over
+SSH. Register the Jetson's SSH public key with GitHub and UW GitLab first.
+Your GitLab account needs access to the staff repository.
 HELP
 }
 
@@ -46,7 +46,7 @@ fi
 
 workspace="$HOME/colcon_ws"
 image="$owner/mushr-jazzy:robot"
-staff_url=${MUSHR_STAFF_URL:-https://gitlab.cs.washington.edu/cse478/staff/mushr478-ros2-staff.git}
+staff_url=${MUSHR_STAFF_URL:-git@gitlab.cs.washington.edu:cse478/staff/mushr478-ros2-staff.git}
 export MUSHR_WS_PATH="$HOME" MUSHR_REAL_ROBOT=1
 
 echo "Installing host tools"
@@ -99,11 +99,19 @@ echo "Pulling $image"
 
 # A retry can reuse a completed checkout without overwriting local work.
 checkout() {
-    local url=$1 branch=$2 directory=$3
+    local url=$1 branch=$2 directory=$3 origin
     if [[ ! -e $directory ]]; then
         git clone --branch "$branch" --single-branch "$url" "$directory"
-    elif [[ $(git -C "$directory" remote get-url origin) != "$url" ||
-            $(git -C "$directory" branch --show-current) != "$branch" ]]; then
+        return
+    fi
+    # Accept a checkout made with the earlier HTTPS instructions.
+    origin=$(git -C "$directory" remote get-url origin)
+    if [[ $origin == https://*/* ]]; then
+        origin=${origin#https://}
+        origin="git@${origin%%/*}:${origin#*/}"
+    fi
+    if [[ ${origin%.git} != "${url%.git}" ||
+          $(git -C "$directory" branch --show-current) != "$branch" ]]; then
         echo "Expected $directory to contain $url on branch $branch." >&2
         exit 1
     fi
@@ -112,7 +120,7 @@ checkout() {
 echo "Cloning the robot and course repositories"
 mkdir -p "$workspace/src"
 cd "$workspace/src"
-checkout https://github.com/tan7271/mushr_ros2.git mushr-jazzy mushr
+checkout git@github.com:tan7271/mushr_ros2.git mushr-jazzy mushr
 vcs import --skip-existing < mushr/base-repos.yaml
 checkout "$staff_url" IL-assignment mushr478
 
