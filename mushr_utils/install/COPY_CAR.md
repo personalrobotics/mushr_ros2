@@ -2,23 +2,31 @@
 
 ## 1. Copy the car
 
-Stop the launch sessions and exit `mushr_jazzy` on both cars. For a fresh Jetson,
-set up JetPack, SSH, rsync, Docker Compose, the NVIDIA runtime, and the
-[VESC and LiDAR device rules](../udev_rules/) first.
-
-On the workstation, open this directory. Enter each car's hostname or
-`user@hostname` and the **target car's** assigned ROS domain.
+Stop the launch session and exit `mushr_jazzy` on the source car. From this
+directory on the workstation, download its workspace and container into a
+**new** local folder. Use a hostname or `user@hostname` for each car.
 
 ```bash
 read -r -p 'Source car: ' source_car
-read -r -p 'Target car: ' target_car
-read -r -p 'Target ROS domain: ' domain
-./copy_car.bash --apply --with-container --domain "$domain" "$source_car" "$target_car"
+./copy_car.bash download "$source_car" ~/car-backup
 ```
 
-This copies the container and rebuilds the workspace. The script prints the
-backup location for any previous workspace. To copy only the workspace to
-cars that already run Jazzy, use `./copy_car.bash --apply SOURCE TARGET1 TARGET2`.
+Keep `src/`, `image.tar`, and `source-info` together in `~/car-backup`. The
+source car can now go offline. For a fresh target, set up JetPack, SSH,
+rsync, Docker Compose, the NVIDIA runtime, and the
+[VESC and LiDAR device rules](../udev_rules/). If the target already runs
+Jazzy, exit its container first.
+
+Upload from the workstation using the **target car's** assigned ROS domain.
+
+```bash
+read -r -p 'Target car: ' target_car
+read -r -p 'Target ROS domain: ' domain
+./copy_car.bash upload --apply --domain "$domain" ~/car-backup "$target_car"
+```
+
+The script rebuilds the workspace on the target and backs up any previous
+workspace. Repeat only the upload for each new car. Omit `--apply` to preview.
 
 ## 2. Start the new car
 

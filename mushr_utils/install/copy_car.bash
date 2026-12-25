@@ -4,23 +4,28 @@ set -euo pipefail
 
 usage() {
     cat <<'HELP'
-Usage: copy_car.bash [--apply] [--with-container] [--domain ID] SOURCE TARGET [TARGET ...]
+Usage:
+  copy_car.bash download SOURCE [DIRECTORY]
+  copy_car.bash upload [--apply] [--domain ID] DIRECTORY TARGET [TARGET ...]
+  copy_car.bash [--apply] [--with-container] [--domain ID] SOURCE TARGET [TARGET ...]
+
+Download saves the source workspace and stopped Jazzy container locally.
+Use a new directory, or omit it to create one under your home directory.
+Upload reads that directory without contacting the source. It previews
+changes unless you pass --apply. Use --domain ID for a fresh Jetson, one
+target at a time. Existing cars keep their domain unless you override it.
+
 Use hostnames or user@host. The default SSH user is mushr.
-Without --apply, check the cars and preview changes without installing.
---with-container  Also copy the stopped source mushr_jazzy container's
-                  installed packages and writable layer. Use only with
-                  trusted cars and check the source for private data first.
-
---domain ID       Set the assigned ROS domain for one target car.
-                  Required with --with-container on a fresh Jetson.
-
-Requires rsync, SSH, Docker Compose and the NVIDIA container runtime.
-The source needs a Jazzy car workspace in ~/colcon_ws. Exit mushr_jazzy
-on each target before applying. The script backs up the old workspace and
-preserves matching target calibration and DDS files. See COPY_CAR.md.
+Exit mushr_jazzy before copying the container or updating a target.
+The saved container includes its writable layer. Keep the files private.
+See COPY_CAR.md for setup and launch instructions.
 HELP
 }
 
+mode=copy
+case "${1:-}" in
+    download|upload) mode=$1; shift ;;
+esac
 apply=false
 copy_container=false
 new_domain=
@@ -42,15 +47,25 @@ while (($#)); do
     esac
     shift
 done
-if (($# < 2)); then
-    usage >&2
-    exit 2
-fi
 
-if [[ -n $new_domain ]] && { ! $copy_container || (($# != 2)); }; then
-    echo "Use --domain with --with-container and one target." >&2
-    exit 2
-fi
+case "$mode" in
+    download)
+        if (($# < 1 || $# > 2)) || [[ -n $new_domain ]]; then usage >&2; exit 2; fi
+        directory=${2:-}
+        set -- "$1"
+        copy_container=true
+        apply=true
+        ;;
+    upload)
+        if (($# < 2)); then usage >&2; exit 2; fi
+        directory=$1
+        shift
+        copy_container=true
+        ;;
+    copy)
+        if (($# < 2)); then usage >&2; exit 2; fi
+        ;;
+esac
 
 cars=()
 for car in "$@"; do
@@ -61,8 +76,16 @@ for car in "$@"; do
     fi
     cars+=("$car")
 done
-source_car=${cars[0]}
-targets=("${cars[@]:1}")
+if [[ $mode == upload ]]; then
+    targets=("${cars[@]}")
+else
+    source_car=${cars[0]}
+    targets=("${cars[@]:1}")
+fi
+if [[ -n $new_domain ]] && { ! $copy_container || ((${#targets[@]} != 1)); }; then
+    echo "Use --domain for one target with a container transfer." >&2
+    exit 2
+fi
 work=$(mktemp -d /tmp/mushr-copy.XXXXXXXX)
 run_id=$(date -u +%Y%m%dT%H%M%SZ)-${work##*.}
 image="mushr-copy:${run_id,,}"
@@ -87,8 +110,28 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Use the host machine ID to catch aliases for the same car.
+# Keep the saved files separate from scratch space used to prepare each target.
+snapshot=$work
 declare -A seen=() launchers=() domains=()
+if [[ $mode == upload ]]; then
+    snapshot=$directory
+    if [[ ! -f $snapshot/source-info || ! -s $snapshot/image.tar || ! -d $snapshot/src ]]; then
+        echo "Incomplete download in $snapshot. Use a completed download directory." >&2
+        exit 1
+    fi
+    mapfile -t metadata < "$snapshot/source-info"
+    source_machine=${metadata[0]:-}
+    source_platform=${metadata[1]:-}
+    image=${metadata[2]:-}
+    if [[ ! $source_machine =~ ^[a-zA-Z0-9_-]+$ || -z $source_platform ||
+          ! $image =~ ^mushr-copy:[a-z0-9-]+$ ]]; then
+        echo "Invalid source information in $snapshot." >&2
+        exit 1
+    fi
+    seen[$source_machine]=source
+fi
+
+# Use the host machine ID to catch aliases for the same car.
 fresh_target=false
 for car in "${cars[@]}"; do
     echo "Checking $car"
@@ -133,12 +176,13 @@ for car in "${cars[@]}"; do
         exit 1
     fi
     seen[$machine]=$car
-    if [[ $car == "$source_car" ]]; then
+    if [[ $mode != upload && $car == "$source_car" ]]; then
         if [[ $state == missing ]]; then
             echo "The source needs a working mushr_jazzy container." >&2
             exit 1
         fi
         source_platform=$platform
+        source_machine=$machine
         if $copy_container && [[ $state != exited ]]; then
             echo "Exit the source container before copying it." >&2
             exit 1
@@ -157,7 +201,7 @@ for car in "${cars[@]}"; do
         echo "Source and $car have different architectures or Jetson releases." >&2
         exit 1
     fi
-    if [[ $car != "$source_car" ]]; then
+    if [[ $mode == upload || $car != "$source_car" ]]; then
         domain=${new_domain:-$domain}
         if [[ ! $domain =~ ^[0-9]{1,3}$ ]] || ((10#$domain > 232)); then
             echo "Could not determine the ROS domain for $car. Use --with-container --domain ID." >&2
@@ -171,27 +215,46 @@ for car in "${cars[@]}"; do
     fi
 done
 
+if [[ $mode == download ]]; then
+    if [[ -n $directory ]]; then
+        mkdir -m 700 -- "$directory"
+        snapshot=$directory
+    else
+        snapshot=$(mktemp -d "$HOME/mushr-car.XXXXXXXX")
+    fi
+    echo "Saving to $snapshot"
+fi
+
 # The workspace is a bind mount. Docker commit alone would omit it.
-mkdir "$work/src"
-echo "Reading the source workspace from $source_car"
-"${sync[@]}" --info=skip2 --exclude='.git' --exclude='__pycache__' --exclude='*.pyc' \
-    --exclude='.ssh' --exclude='.docker' --exclude='.env' --exclude='*.bag' \
-    --exclude='*.mcap' --exclude='*.db3' --exclude='*.log' \
-    "$source_car:colcon_ws/src/" "$work/src/"
-if [[ ! -f "$work/src/mushr478/final/1_car_launch_ros2_session.sh" ||
-      ! -f "$work/src/mushr/mushr_utils/install/docker-compose-robot.yml" ]]; then
+if [[ $mode != upload ]]; then
+    mkdir "$snapshot/src"
+    echo "Reading the source workspace from $source_car"
+    "${sync[@]}" --info=skip2 --exclude='.git' --exclude='__pycache__' --exclude='*.pyc' \
+        --exclude='.ssh' --exclude='.docker' --exclude='.env' --exclude='*.bag' \
+        --exclude='*.mcap' --exclude='*.db3' --exclude='*.log' \
+        "$source_car:colcon_ws/src/" "$snapshot/src/"
+    # Generated launchers may contain the source car's home path and domain.
+    if [[ -n ${launchers[$source_car]:-} ]]; then
+        rm -f -- "$snapshot/src/${launchers[$source_car]}"
+    fi
+fi
+if [[ ! -f "$snapshot/src/mushr478/final/1_car_launch_ros2_session.sh" ||
+      ! -f "$snapshot/src/mushr/mushr_utils/install/docker-compose-robot.yml" ]]; then
     echo "Expected the Jazzy robot checkout and final project in src/mushr and src/mushr478." >&2
     exit 1
 fi
-# A generated launcher may contain the source car's home path and domain.
-if [[ -n ${launchers[$source_car]:-} ]]; then
-    rm -f -- "$work/src/${launchers[$source_car]}"
-fi
-if $apply && $copy_container; then
+if [[ $mode != upload ]] && $apply && $copy_container; then
     echo "Saving the source container, including installed dependencies"
     remote "$source_car" "docker commit mushr_jazzy '$image' >/dev/null"
     source_image=true
-    remote "$source_car" "docker save '$image'" > "$work/image.tar"
+    remote "$source_car" "docker save '$image'" > "$snapshot/image.tar"
+fi
+if [[ $mode == download ]]; then
+    # Publish the metadata last so a failed transfer cannot be uploaded.
+    test -s "$snapshot/image.tar"
+    printf '%s\n' "$source_machine" "$source_platform" "$image" > "$snapshot/source-info"
+    echo "Download complete: $snapshot"
+    exit 0
 fi
 
 # Keep destination-specific settings, but only for packages in the snapshot.
@@ -205,7 +268,7 @@ install_target() {
     local car=$1 stage=".mushr-stage-$run_id"
     echo "Preparing $car"
     mkdir "$work/$car"
-    cp -a "$work/src" "$work/$car/src"
+    cp -a "$snapshot/src" "$work/$car/src"
     if $fresh_target; then
         if ! $apply; then
             echo "Preview only. Would install the Jazzy container and both source trees."
@@ -234,7 +297,7 @@ install_target() {
     remote "$car" "mkdir -m 700 '$stage'"
     "${sync[@]}" "$work/$car/src/" "$car:$stage/src/"
     if $copy_container; then
-        remote "$car" "docker load" < "$work/image.tar"
+        remote "$car" "docker load" < "$snapshot/image.tar"
     fi
     remote "$car" "bash -s -- '$stage' '$run_id' '$image' '$copy_container' '${domains[$car]}' '$fresh_target' '$new_domain'" <<'REMOTE'
 set -euo pipefail
