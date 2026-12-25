@@ -1,54 +1,93 @@
-# Copy a MuSHR Jazzy car and run the final project
+# Set up a MuSHR Jazzy car from Docker Hub
 
-## 1. Copy the car
+## 1. Pull the image on the new Jetson
 
-Stop the launch session and exit `mushr_jazzy` on the source car. From this
-directory on the workstation, download its workspace and container into a
-**new** local folder. Use a hostname or `user@hostname` for each car.
+Set up JetPack, Docker Engine, Compose v2, and the NVIDIA
+container runtime. Connect the Jetson to the internet over Ethernet or Wi-Fi.
 
-```bash
-read -r -p 'Source car: ' source_car
-./copy_car.bash download "$source_car" ~/car-backup
-```
-
-Keep `src/`, `image.tar`, and `source-info` together in `~/car-backup`. The
-source car can now go offline. For a fresh target, set up JetPack, SSH,
-rsync, Docker Compose, the NVIDIA runtime, and the
-[VESC and LiDAR device rules](../udev_rules/). If the target already runs
-Jazzy, exit its container first.
-
-Upload from the workstation using the **target car's** assigned ROS domain.
+On the **Jetson host**, pull the public image without signing in. Enter the
+repository owner's Docker Hub username when prompted.
 
 ```bash
-read -r -p 'Target car: ' target_car
-read -r -p 'Target ROS domain: ' domain
-./copy_car.bash upload --apply --domain "$domain" ~/car-backup "$target_car"
+read -r -p 'Docker Hub repository owner: ' hub_user
+image="$hub_user/mushr-jazzy:robot"
+docker pull "$image" && docker tag "$image" mushr-jazzy:robot
 ```
 
-The script rebuilds the workspace on the target and backs up any previous
-workspace. Repeat only the upload for each new car. Omit `--apply` to preview.
+## 2. Clone MuSHR and the course code on the Jetson
 
-## 2. Start the new car
-
-Connect the VESC, LiDAR, and camera, then pair the controller. On the car,
-run `~/.local/bin/mushr_jazzy` for a fresh copy or `mushr_jazzy` for an existing
-installation. Use the target car's VESC calibration. With the wheels raised,
-test steering and stopping inside the container.
+On the **Jetson host**, clone the [mushr-jazzy branch](https://github.com/tan7271/mushr_ros2/tree/mushr-jazzy)
+into a fresh workspace. Run `vcs import` from `src` so the dependencies in
+[base-repos.yaml](../../base-repos.yaml) land in the paths MuSHR expects.
 
 ```bash
-source ~/colcon_ws/install/setup.bash
-ros2 launch mushr_base teleop.launch.py
+sudo apt update
+sudo apt install -y git python3-vcstool
+mkdir -p ~/colcon_ws/src
+cd ~/colcon_ws/src
+git clone --branch mushr-jazzy --single-branch https://github.com/tan7271/mushr_ros2.git mushr
+vcs import < mushr/base-repos.yaml
 ```
 
-Stop teleop with Ctrl+C. Set `num_goals` in the launcher to match the assigned
-waypoints in `planning/config/final_proj_waypoints.yaml`, then start the final.
+From the same `~/colcon_ws/src` directory, clone the staff repository's
+[IL-assignment branch](https://gitlab.cs.washington.edu/cse478/staff/mushr478-ros2-staff/-/tree/IL-assignment).
+It includes the final project and the imitation learning assignment.
+Use a GitLab account with access to the staff repository.
+
+```bash
+git clone --branch IL-assignment --single-branch \
+  https://gitlab.cs.washington.edu/cse478/staff/mushr478-ros2-staff.git mushr478
+```
+
+## 3. Start the container and build
+
+On the **new Jetson**, set up the [VESC and LiDAR rules](../udev_rules/)
+for its hardware. Connect the sensors and pair the controller. Start the
+container from the pulled image.
+
+```bash
+cd ~/colcon_ws/src/mushr/mushr_utils/install
+export MUSHR_WS_PATH="$HOME" MUSHR_REAL_ROBOT=1
+docker compose -f docker-compose-robot.yml run --no-deps --pull never \
+  --name mushr_jazzy mushr_jazzy bash
+```
+
+Inside the **container**, build the workspace.
+
+```bash
+cd ~/colcon_ws
+source /opt/ros/jazzy/setup.bash
+colcon build --symlink-install --cmake-args -DCMAKE_CXX_STANDARD=17
+```
+
+After the build succeeds, save the new car's assigned ROS domain and load
+the workspace automatically in future shells and tmux windows.
+
+```bash
+read -r -p 'Assigned ROS domain: ' domain
+printf '\nexport ROS_DOMAIN_ID=%q\n' "$domain" >> ~/.bashrc
+cat >> ~/.bashrc <<'EOF'
+unset CYCLONEDDS_URI
+export ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
+source /root/colcon_ws/install/local_setup.bash
+EOF
+source ~/.bashrc
+```
+
+To open another shell, run `docker exec -it mushr_jazzy bash` on the Jetson.
+If the container stopped, run `docker start mushr_jazzy` first.
+
+## 4. Run the final project
+
+Use the target car's VESC calibration. With the wheels raised, test steering
+and stopping with `ros2 launch mushr_base teleop.launch.py`. Stop teleop with
+Ctrl+C. Match `num_goals` in the launcher to the assigned waypoints in
+`planning/config/final_proj_waypoints.yaml`, then start the final.
 
 ```bash
 cd ~/colcon_ws/src/mushr478/final
 ./1_car_launch_ros2_session.sh
 ```
-
-## 3. Run the route
 
 In a Jazzy shell on the workstation, use the same domain as the car.
 
