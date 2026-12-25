@@ -1,8 +1,5 @@
 #!/bin/bash
-# MuSHR Humble installer.
-# Mirrors the structure of the original ROS 1 mushr_install.bash, adapted
-# for ROS 2 Humble + the additional dependencies (range_libc, librealsense
-# realsenseai repo, YDLidar SDK, custom rosdep keys).
+# MuSHR Jazzy installer.
 
 pushd "$(dirname "$0")" > /dev/null
 
@@ -13,7 +10,6 @@ if [[ ! -f mushr_install.bash ]]; then
 fi
 
 # Detect OS / arch
-export MUSHR_OS_TYPE="$(uname -m)"
 export MUSHR_INSTALL_PATH="$(pwd)"
 # MUSHR_WS_PATH points to the parent of colcon_ws/. Override via env if your
 # layout differs from the default ~/colcon_ws.
@@ -43,23 +39,10 @@ read -p "Are you installing on the robot and need all the sensor drivers? (y/n) 
 echo
 if [[ $REPLY =~ ^[Yy]$ ]]; then
     export MUSHR_REAL_ROBOT=1
-    export MUSHR_COMPOSE_FILE=docker-compose-robot.yml
+    export MUSHR_COMPOSE_FILE=docker-compose-build-robot.yml
 else
     export MUSHR_REAL_ROBOT=0
-    export MUSHR_COMPOSE_FILE=docker-compose-cpu.yml
-fi
-
-# Build vs pull
-read -p "Build from scratch? (Not recommended, takes much longer than pulling ready-made image) (y/n) " -r
-echo
-export BUILD_FROM_SCRATCH=0
-if [[ $REPLY =~ ^[Yy]$ ]]; then
-    export BUILD_FROM_SCRATCH=1
-    if [[ $MUSHR_REAL_ROBOT == 1 ]]; then
-        export MUSHR_COMPOSE_FILE=docker-compose-build-robot.yml
-    else
-        export MUSHR_COMPOSE_FILE=docker-compose-build-cpu.yml
-    fi
+    export MUSHR_COMPOSE_FILE=docker-compose-build-cpu.yml
 fi
 
 # Robot-side host setup (only on real robot)
@@ -112,41 +95,27 @@ if [[ $MUSHR_REAL_ROBOT == 1 ]]; then
     sudo udevadm control --reload-rules && sudo udevadm trigger
 fi
 
-# Build or pull
-if [[ $BUILD_FROM_SCRATCH == 1 ]]; then
-    echo "Building docker image from scratch (this can take a while)..."
-    docker compose -f "${MUSHR_INSTALL_PATH}/${MUSHR_COMPOSE_FILE}" build
-else
-    echo "Pulling pre-built docker image..."
-    docker compose -f "${MUSHR_INSTALL_PATH}/${MUSHR_COMPOSE_FILE}" pull || {
-        echo "Pull failed. Falling back to build from scratch..."
-        if [[ $MUSHR_REAL_ROBOT == 1 ]]; then
-            export MUSHR_COMPOSE_FILE=docker-compose-build-robot.yml
-        else
-            export MUSHR_COMPOSE_FILE=docker-compose-build-cpu.yml
-        fi
-        docker compose -f "${MUSHR_INSTALL_PATH}/${MUSHR_COMPOSE_FILE}" build
-    }
-fi
+# Build the local Jazzy image.
+echo "Building the Jazzy Docker image..."
+docker compose -f "${MUSHR_INSTALL_PATH}/${MUSHR_COMPOSE_FILE}" build || exit 1
 
 # If sim, mark hardware-only packages with COLCON_IGNORE so colcon skips them
 if [[ $MUSHR_REAL_ROBOT == 0 ]]; then
-    for ignored_package in push_button_utils ydlidar_ros2_driver realsense-ros; do
+    for ignored_package in push_button_utils ydlidar_ros2_driver; do
         target="${MUSHR_WS_PATH}/colcon_ws/src/mushr/mushr_hardware/${ignored_package}"
         [ -d "${target}" ] && touch "${target}/COLCON_IGNORE"
     done
 fi
 
-# Generate the mushr_humble launcher
-cat > "${MUSHR_INSTALL_PATH}/mushr_humble" <<EOF
+# Generate the mushr_jazzy launcher
+cat > "${MUSHR_INSTALL_PATH}/mushr_jazzy" <<EOF
 #!/bin/bash
 export MUSHR_INSTALL_PATH=${MUSHR_INSTALL_PATH}
 export MUSHR_REAL_ROBOT=${MUSHR_REAL_ROBOT}
 export MUSHR_WS_PATH=${MUSHR_WS_PATH}
 export MUSHR_COMPOSE_FILE=${MUSHR_COMPOSE_FILE}
-export MUSHR_OS_TYPE=${MUSHR_OS_TYPE}
 
-NAME=mushr_humble
+NAME=mushr_jazzy
 
 case "\${1:-run}" in
     run)
@@ -162,11 +131,11 @@ case "\${1:-run}" in
         # Brand-new -> create container without --rm so it persists
         xhost +local:docker > /dev/null 2>&1 || true
         exec docker compose -f "\${MUSHR_INSTALL_PATH}/\${MUSHR_COMPOSE_FILE}" \\
-            run --service-ports --name "\${NAME}" mushr_humble bash
+            run --service-ports --name "\${NAME}" mushr_jazzy bash
         ;;
     build)
         exec docker compose -f "\${MUSHR_INSTALL_PATH}/\${MUSHR_COMPOSE_FILE}" \\
-            build --no-cache mushr_humble
+            build --no-cache mushr_jazzy
         ;;
     rm|clean)
         # Wipe the persisted container so the next 'run' creates a fresh one
@@ -179,11 +148,11 @@ case "\${1:-run}" in
         ;;
 esac
 EOF
-chmod +x "${MUSHR_INSTALL_PATH}/mushr_humble"
+chmod +x "${MUSHR_INSTALL_PATH}/mushr_jazzy"
 
-echo "Installing mushr_humble launcher to /usr/local/bin..."
-sudo ln -sf "${MUSHR_INSTALL_PATH}/mushr_humble" /usr/local/bin/mushr_humble
+echo "Installing mushr_jazzy launcher to /usr/local/bin..."
+sudo ln -sf "${MUSHR_INSTALL_PATH}/mushr_jazzy" /usr/local/bin/mushr_jazzy
 
-echo "Done. Run 'mushr_humble' to launch the container."
+echo "Done. Run 'mushr_jazzy' to launch the container."
 
 popd > /dev/null

@@ -1,7 +1,7 @@
-# MuSHR Humble Docker
+# MuSHR Jazzy Docker
 
-ROS 2 Humble port of the original `mushr_noetic` install pattern.
-Containerized environment for the MuSHR car: ROS 2 Humble, range_libc,
+ROS 2 Jazzy port of the original `mushr_noetic` install pattern.
+Containerized environment for the MuSHR car: ROS 2 Jazzy, range_libc,
 librealsense, YDLidar SDK, Jetson.GPIO, and the scientific Python stack
 all baked in. The workspace itself is **not** copied into the image; it is
 bind-mounted at runtime so source edits on the host appear immediately
@@ -13,18 +13,23 @@ inside the container.
 mushr_utils/install/
 ├── Dockerfile                         image definition; calls the install_scripts/
 ├── install_scripts/
-│   ├── mushr_install_ros.bash         ros-humble-desktop, rosdep, custom keys
+│   ├── mushr_install_ros.bash         ros-jazzy-desktop, rosdep, custom keys
 │   ├── mushr_install_deps.bash        apt extras, pip, range_libc, dev tools
 │   └── mushr_install_hw_drivers.bash  librealsense, YDLidar SDK, Jetson.GPIO
 ├── docker-compose-cpu.yml             sim runtime (image-only)
 ├── docker-compose-robot.yml           robot runtime (image-only, nvidia + /dev)
 ├── docker-compose-build-cpu.yml       sim build
 ├── docker-compose-build-robot.yml     robot build
-├── mushr_install.bash                 top-level installer + mushr_humble generator
+├── mushr_install.bash                 top-level installer + mushr_jazzy generator
 └── README.md                          this file
 ```
 
 ## Install
+
+Jazzy uses the existing `~/colcon_ws` location. When upgrading a Humble
+installation, stop its container and back up the old workspace first.
+Bring over assignment source, bags, and calibration as needed. Build
+fresh Jazzy `build/`, `install/`, and `log/` directories.
 
 ```bash
 mkdir -p ~/colcon_ws/src
@@ -37,27 +42,24 @@ cd ~/colcon_ws/src/mushr/mushr_utils/install
 The installer will:
 1. Install `python3-vcstool` if missing.
 2. Run `vcs import < ../../base-repos.yaml` from `~/colcon_ws/src/` to
-   pull all workspace dependencies (vesc, transport_drivers, YDLidar SDK,
-   realsense-ros, push_button_utils, ydlidar_ros2_driver, etc.).
+   pull workspace dependencies (VESC, transport drivers, YDLidar, and localization).
 3. Prompt for **robot vs sim** — `y` on the car (installs hardware
    drivers, registers nvidia runtime, writes udev rules, adds the user
    to `gpio` group).
-4. Prompt for **build vs pull** — `n` to pull the pre-built image
-   (fast); `y` to build locally from the Dockerfile (~30 min on Jetson).
-   If a pre-built image isn't published yet, pull will fall back to a
-   local build automatically.
+4. Build the selected Jazzy image locally.
 5. Drop `COLCON_IGNORE` into hardware-only packages on sim installs.
-6. Write `mushr_humble` here and symlink it into `/usr/local/bin`.
+6. Write `mushr_jazzy` here and symlink it into `/usr/local/bin`.
 
 `nav-repos.yaml` is **NOT** imported automatically — install that
-repo manually if you need the class-code packages:
+repo manually if you need the class-code packages. On an existing car,
+copy your assignment checkout into `~/colcon_ws/src/mushr478`.
 
 ```bash
 cd ~/colcon_ws/src
 vcs import < mushr/nav-repos.yaml
 ```
 
-After the container starts (run `mushr_humble`), build the workspace:
+After the container starts (run `mushr_jazzy`), build the workspace:
 
 ```bash
 cd ~/colcon_ws
@@ -69,7 +71,7 @@ source install/setup.bash
 ## Daily use
 
 ```bash
-mushr_humble
+mushr_jazzy
 ```
 
 Drops you into a bash shell inside the container with the workspace
@@ -82,37 +84,38 @@ colcon build --symlink-install
 source install/setup.bash
 ```
 
-After that, `~/.bashrc` (in the image) auto-sources both
-`/opt/ros/humble/setup.bash` and `~/colcon_ws/install/setup.bash` if it
-exists. Subsequent `mushr_humble` invocations just need
-`source install/setup.bash` if the overlay isn't picked up.
+The image's `~/.bashrc` loads `/opt/ros/jazzy/setup.bash` when you enter
+the container. Run `source ~/colcon_ws/install/setup.bash` to load the
+packages you built. On CPU installs, add
+`--skip-keys "realsense2_camera ydlidar_ros2_driver"` to the rosdep
+command because that profile omits those camera and lidar drivers.
 
-A second terminal? Run `mushr_humble` again — the launcher detects the
+A second terminal? Run `mushr_jazzy` again — the launcher detects the
 running container and `docker exec`s into it.
 
 The container is **persistent**: when you exit, it stops but isn't
-removed. The next `mushr_humble` restarts the same container, so apt
+removed. The next `mushr_jazzy` restarts the same container, so apt
 packages installed by `rosdep install` stay around and you do **not**
-need to rerun `rosdep install` every session. Run `mushr_humble rm`
+need to rerun `rosdep install` every session. Run `mushr_jazzy rm`
 if you ever want to wipe it and start fresh.
 
-## `mushr_humble` subcommands
+## `mushr_jazzy` subcommands
 
 | Command | Action |
 |---|---|
-| `mushr_humble` or `mushr_humble run` | enter the container (creates it the first time, restarts/`exec`s thereafter) |
-| `mushr_humble build` | rebuild the image with `--no-cache` |
-| `mushr_humble rm` | remove the persisted container (next `run` creates a fresh one) |
+| `mushr_jazzy` or `mushr_jazzy run` | enter the container (creates it the first time, restarts/`exec`s thereafter) |
+| `mushr_jazzy build` | rebuild the image with `--no-cache` |
+| `mushr_jazzy rm` | remove the persisted container (next `run` creates a fresh one) |
 
 ## Architecture
 
 - **Image** = read-only environment: ROS 2, range_libc, drivers, system
-  deps. Pre-built once, pulled fast.
+  deps. Built locally by the installer.
 - **Bind mount** = `~/colcon_ws` ↔ `/root/colcon_ws`. Source + build
   artifacts live on the host, persist across container exits.
 - **Compose matrix** = (cpu, robot) × (run, build). CPU/robot differ in
   `runtime: nvidia`, `network_mode: host`, `/dev` and tegrastats mounts.
-  Run/build differ in `image:` (pull) vs `build:` (local Dockerfile).
+  The build variants also specify the Dockerfile context and arguments.
 - **Hardware install gated on `REAL=1` build arg** — sim image stays slim.
 - **Host-side udev/GPIO/nvidia-ctk** done by `mushr_install.bash` (needs
   root on host kernel; container can't set them).
@@ -128,5 +131,5 @@ Python/launch/config changes, no rebuild is needed
 container. To pick up Dockerfile or system-dep changes:
 
 ```bash
-mushr_humble build
+mushr_jazzy build
 ```
